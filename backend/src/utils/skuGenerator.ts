@@ -1,22 +1,36 @@
 import { query } from '../config/database';
 
 /**
+ * Highest serial already used by any SKU of the form `${prefix}<digits>${suffix}`.
+ *
+ * Must be given SKUs regardless of the product's CURRENT colour / name fields:
+ * those can be edited after creation while the SKU keeps its old text (e.g.
+ * colour BLACK renamed to BLACK/RED still owns ...-01-BLACK).
+ */
+export function maxSkuSerial(skus: Iterable<string>, prefix: string, suffix: string): number {
+  let max = 0;
+  for (const sku of skus) {
+    if (!sku.startsWith(prefix) || !sku.endsWith(suffix)) continue;
+    const middle = sku.slice(prefix.length, sku.length - suffix.length);
+    if (/^\d+$/.test(middle)) max = Math.max(max, parseInt(middle, 10));
+  }
+  return max;
+}
+
+/**
  * Generate SKU in format: {Section}-{ArticleName}-{Category}-{Serial}-{Colour}
  * e.g., HAWAII-BUSKER-GENTS-01-WHITE
- * Serial auto-increments per section+article+category+colour combo.
+ * Serial is the highest one already used by a matching SKU, plus one (not
+ * COUNT(*), since serials become non-contiguous when products are deleted).
  *
- * The serial is derived from the HIGHEST existing serial in the combo (+1), NOT
- * COUNT(*). Serials become non-contiguous whenever a product in the combo is
- * deleted (e.g. dedup merges / go-live cleanup), so COUNT+1 could land on a
- * serial that is still in use and collide with an existing SKU. Deriving from
- * the max (with a probe fallback) guarantees a free, monotonically-increasing
- * serial regardless of gaps.
+ * `run` lets a caller inside a transaction see its own uncommitted inserts.
  */
 export async function generateSku(
   section: string,
   articleName: string,
   category: string,
-  colour: string
+  colour: string,
+  run: (text: string, values: unknown[]) => Promise<{ rows: Array<{ sku: string }> }> = query
 ): Promise<string> {
   const normSection = section.trim().toUpperCase().replace(/\s+/g, '-');
   const normArticle = articleName.trim().toUpperCase().replace(/\s+/g, '-');
@@ -26,27 +40,14 @@ export async function generateSku(
   const prefix = `${normSection}-${normArticle}-${normCategory}-`;
   const suffix = `-${normColour}`;
 
-  // Fetch existing SKUs for this exact combo. The serial is the segment between
-  // the (section-article-category-) prefix and the (-colour) suffix; parsing by
-  // strip is reliable even though article/colour may contain hyphens, because
-  // all four components are known for this combo.
-  const skusResult = await query(
-    `SELECT sku FROM products
-     WHERE UPPER(REPLACE(section, ' ', '-')) = $1
-       AND UPPER(REPLACE(article_name, ' ', '-')) = $2
-       AND UPPER(REPLACE(category, ' ', '-')) = $3
-       AND UPPER(REPLACE(colour, ' ', '-')) = $4`,
-    [normSection, normArticle, normCategory, normColour]
+  // Look up by SKU text, not by the product's colour column (see maxSkuSerial).
+  const skusResult = await run(
+    'SELECT sku FROM products WHERE left(sku, length($1)) = $1',
+    [prefix]
   );
 
-  const taken = new Set<string>(skusResult.rows.map((r) => r.sku as string));
-  let maxSerial = 0;
-  for (const s of taken) {
-    if (s.startsWith(prefix) && s.endsWith(suffix)) {
-      const n = parseInt(s.slice(prefix.length, s.length - suffix.length), 10);
-      if (!isNaN(n) && n > maxSerial) maxSerial = n;
-    }
-  }
+  const taken = new Set<string>(skusResult.rows.map((r) => r.sku));
+  const maxSerial = maxSkuSerial(taken, prefix, suffix);
 
   // max+1, then probe upward for the first free SKU (belt-and-braces).
   let serial = maxSerial + 1;

@@ -4,7 +4,7 @@ import { ConflictError, NotFoundError } from '../utils/errors';
 import { createAuditLog } from './auditLog.service';
 import { CreateProductInput, UpdateProductInput, BulkCreateBySizeRangeInput } from '../models/schemas/product.schema';
 import { logger } from '../utils/logger';
-import { generateSku } from '../utils/skuGenerator';
+import { generateSku, maxSkuSerial } from '../utils/skuGenerator';
 import { parse } from 'csv-parse/sync';
 
 /** Strip all HTML tags from a user-supplied free-text string to prevent XSS storage. */
@@ -450,18 +450,10 @@ export async function bulkCreateProductsBySizeRange(
     const products: Product[] = [];
 
     for (let size = from; size <= to; size++) {
-      // Use same client for COUNT so each insert within this txn is visible to the next serial calculation
-      const countResult = await client.query(
-        `SELECT COUNT(*) FROM products
-         WHERE UPPER(REPLACE(section, ' ', '-')) = $1
-           AND UPPER(REPLACE(article_name, ' ', '-')) = $2
-           AND UPPER(REPLACE(category, ' ', '-')) = $3
-           AND UPPER(REPLACE(colour, ' ', '-')) = $4`,
-        [normSection, normArticle, normCategory, normColour]
+      // Same client, so each insert within this txn is visible to the next serial calculation
+      const sku = await generateSku(section, articleName, input.category, colour, (text, values) =>
+        client.query(text, values)
       );
-      const serial = parseInt(countResult.rows[0].count, 10) + 1;
-      const serialStr = String(serial).padStart(2, '0');
-      const sku = `${normSection}-${normArticle}-${normCategory}-${serialStr}-${normColour}`;
 
       const result = await client.query(
         `INSERT INTO products (article_name, sku, article_code, colour, size, mrp, factory_price, description, category, section, location, article_group, hsn_code, size_from, size_to)
@@ -638,12 +630,7 @@ export async function bulkCreateProducts(
     return { created: 0, errors };
   }
 
-  // ── Pass 2: assign SKU serials per combo from ONE grouped count query ──────
-  // Mirrors generateSku: SKU = SECTION-ARTICLE-CATEGORY-serial-COLOUR.
-  // Next serial per combo = MAX existing serial + running index (NOT COUNT):
-  // serials go non-contiguous once any product in the combo is deleted, so
-  // COUNT+1 can collide with a live SKU (the duplicate-SKU bulk-import error).
-  // Parse the serial by stripping the known prefix/suffix (safe despite hyphens).
+  // ── Pass 2: load existing variants and SKUs in one query ──────────────────
   const skusResult = await query(
     `SELECT UPPER(REPLACE(section, ' ', '-')) AS s,
             UPPER(REPLACE(article_name, ' ', '-')) AS a,
@@ -653,22 +640,14 @@ export async function bulkCreateProducts(
             sku
      FROM products`
   );
-  const comboMaxSerial = new Map<string, number>();
   // Identity of an existing product variant = section|article|category|colour|size
   // (case-insensitive). Used below to REJECT rows that duplicate a product that
   // already exists, instead of minting a new SKU for the same variant.
-  const existingVariants = new Set<string>();
-  for (const r of skusResult.rows) {
-    const key = `${r.s}|${r.a}|${r.c}|${r.col}`;
-    existingVariants.add(`${key}|${r.sz}`);
-    const prefix = `${r.s}-${r.a}-${r.c}-`;
-    const suffix = `-${r.col}`;
-    const sku = r.sku as string;
-    if (sku.startsWith(prefix) && sku.endsWith(suffix)) {
-      const n = parseInt(sku.slice(prefix.length, sku.length - suffix.length), 10);
-      if (!isNaN(n) && n > (comboMaxSerial.get(key) ?? 0)) comboMaxSerial.set(key, n);
-    }
-  }
+  const existingVariants = new Set<string>(
+    skusResult.rows.map((r) => `${r.s}|${r.a}|${r.c}|${r.col}|${r.sz}`)
+  );
+  // Every SKU in use, whatever its product's current colour (see maxSkuSerial).
+  const allSkus: string[] = skusResult.rows.map((r) => r.sku as string);
 
   // ── Pass 1.5: reject duplicate variants (already in DB or earlier in file) ──
   // A create-upload must NOT silently add a second row for an existing product;
@@ -693,7 +672,10 @@ export async function bulkCreateProducts(
   const running = new Map<string, number>();
   for (const v of freshRows) {
     const key = `${v.normSection}|${v.normArticle}|${v.normCategory}|${v.normColour}`;
-    const base = running.get(key) ?? (comboMaxSerial.get(key) ?? 0);
+    // Next serial = MAX existing serial + running index within this file.
+    const base =
+      running.get(key) ??
+      maxSkuSerial(allSkus, `${v.normSection}-${v.normArticle}-${v.normCategory}-`, `-${v.normColour}`);
     const serial = base + 1;
     running.set(key, serial);
     v.sku = `${v.normSection}-${v.normArticle}-${v.normCategory}-${String(serial).padStart(2, '0')}-${v.normColour}`;
