@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import { Search, Package, Boxes, Truck, Clock, Archive, CheckCircle, CloudOff } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
@@ -10,7 +10,6 @@ import QRScanner from '@/components/scanning/QRScanner';
 import HIDScannerInput from '@/components/scanning/HIDScannerInput';
 import PageHeader from '@/components/layout/PageHeader';
 import { inventoryService } from '@/services/inventory.service';
-import { childBoxService } from '@/services/childBox.service';
 import { masterCartonService } from '@/services/masterCarton.service';
 import { useApiMutation } from '@/hooks/useApi';
 import { useOfflineScanQueue } from '@/hooks/useOfflineScanQueue';
@@ -120,21 +119,6 @@ export default function ScanTracePage() {
     },
     [lookup]
   );
-
-  // Auto-activate GENERATED boxes on scan
-  useEffect(() => {
-    if (traceResult?.childBox?.status === 'GENERATED' && traceResult.childBox.id) {
-      const boxId = traceResult.childBox.id as string;
-      childBoxService.activate(boxId).then((updated) => {
-        setTraceResult((prev) =>
-          prev ? { ...prev, childBox: { ...prev.childBox!, ...updated } } : prev
-        );
-        toast.success('Box activated — now part of available stock');
-      }).catch(() => {
-        // Activation failed silently — status stays GENERATED in UI
-      });
-    }
-  }, [traceResult?.childBox?.id, traceResult?.childBox?.status]);
 
   const { mutate: closeCarton, isPending: isClosing } = useApiMutation(
     () => masterCartonService.close(cartonDetail!.carton.id),
