@@ -109,6 +109,21 @@ export async function exportInventoryCSV(
   }
 }
 
+export async function exportSectionInventoryCSV(
+  _req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const csv = await csvExportService.exportSectionInventoryCSV();
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', 'attachment; filename="section-wise-inventory.csv"');
+    res.send(csv);
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function exportDispatchCSV(
   req: AuthenticatedRequest,
   res: Response,

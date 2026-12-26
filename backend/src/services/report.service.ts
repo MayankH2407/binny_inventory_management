@@ -94,7 +94,10 @@ export async function getInventorySummary(): Promise<InventorySummaryReport> {
   let totalChildBoxes = 0;
   for (const row of cbStats.rows) {
     childBoxesByStatus[row.status] = parseInt(row.count, 10);
-    totalChildBoxes += parseInt(row.count, 10);
+    // GENERATED = label printed but not yet scanned into stock — not inventory.
+    if (row.status !== CHILD_BOX_STATUS.GENERATED) {
+      totalChildBoxes += parseInt(row.count, 10);
+    }
   }
 
   const masterCartonsByStatus: Record<string, number> = {};
@@ -123,13 +126,13 @@ export async function getProductWiseReport(): Promise<ProductWiseReport[]> {
       p.sku as product_sku,
       p.size,
       p.colour,
-      COUNT(cb.id) as total_child_boxes,
+      COUNT(cb.id) FILTER (WHERE cb.status <> 'GENERATED') as total_child_boxes,
       COUNT(cb.id) FILTER (WHERE cb.status = $1) as free_boxes,
       COUNT(cb.id) FILTER (WHERE cb.status = $2) as packed_boxes,
       COUNT(cb.id) FILTER (WHERE cb.status = $4) as sample_boxes,
       COUNT(cb.id) FILTER (WHERE cb.status = $5) as ecommerce_boxes,
       COUNT(cb.id) FILTER (WHERE cb.status = $3) as dispatched_boxes,
-      COALESCE(SUM(cb.quantity), 0) as total_pairs,
+      COALESCE(SUM(cb.quantity) FILTER (WHERE cb.status <> 'GENERATED'), 0) as total_pairs,
       COALESCE(SUM(cb.quantity) FILTER (WHERE cb.status IN ($1, $2)), 0) as pairs_in_stock,
       COALESCE(SUM(cb.quantity) FILTER (WHERE cb.status = $3), 0) as pairs_dispatched
     FROM products p

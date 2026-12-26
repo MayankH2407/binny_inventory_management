@@ -4,7 +4,7 @@ import type { PartyWiseDispatchRow } from '@/services/dispatch.service';
 /**
  * Opens a print window for the party-wise dispatch summary (A4 page).
  * Same browser print-to-PDF pattern as childBoxLabel.ts / masterCartonLabel.ts
- * / sampleLabel.ts — no server-side PDF library, the user picks "Save as PDF"
+ * — no server-side PDF library, the user picks "Save as PDF"
  * from the browser's print dialog. Built from the exact same aggregation as
  * the CSV export (dispatchService.getSummary / exportCsv both read
  * csvExportService.getPartyWiseDispatchRows), so the two downloads offered

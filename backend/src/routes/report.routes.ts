@@ -10,6 +10,7 @@ router.use(authorizePermission('reports:view_all'));
 
 router.get('/inventory-summary', reportController.getInventorySummary);
 router.get('/inventory-summary/export', reportController.exportInventoryCSV);
+router.get('/section-inventory/export', reportController.exportSectionInventoryCSV);
 router.get('/product-wise', reportController.getProductWiseReport);
 router.get('/dispatch-summary', reportController.getDispatchSummary);
 router.get('/dispatch-summary/export', reportController.exportDispatchCSV);

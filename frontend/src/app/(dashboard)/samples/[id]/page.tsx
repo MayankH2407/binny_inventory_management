@@ -28,10 +28,13 @@ import QRScanner from '@/components/scanning/QRScanner';
 import HIDScannerInput from '@/components/scanning/HIDScannerInput';
 import { ROUTES } from '@/constants';
 import { sampleService } from '@/services/sample.service';
+import { childBoxService } from '@/services/childBox.service';
+import { masterCartonService } from '@/services/masterCarton.service';
 import { useApiQuery, useApiMutation } from '@/hooks/useApi';
 import { useCan } from '@/hooks/useCan';
 import { formatDateTime, formatCurrency } from '@/lib/utils';
-import { printSampleLabel } from '@/lib/sampleLabel';
+import { printChildBoxLabels } from '@/lib/childBoxLabel';
+import { printMasterCartonLabel } from '@/lib/masterCartonLabel';
 import { sampleStatusLabel, sampleStatusVariant } from '@/lib/sampleStatus';
 import type { SampleItem, Foot } from '@/types';
 import toast from 'react-hot-toast';
@@ -64,6 +67,7 @@ export default function SampleDetailPage() {
   const [unpackTarget, setUnpackTarget] = useState<SampleItem | null>(null);
   const [removeTarget, setRemoveTarget] = useState<SampleItem | null>(null);
   const [splittingMappingId, setSplittingMappingId] = useState<string | null>(null);
+  const [isPrintingLabels, setIsPrintingLabels] = useState(false);
 
   const { data: sample, isLoading } = useApiQuery(['sample', id], () => sampleService.getById(id));
   const { data: assortment } = useApiQuery(
@@ -163,14 +167,57 @@ export default function SampleDetailPage() {
   const totalAssortmentQty = assortment?.reduce((sum, item) => sum + item.count, 0) || 0;
   const canDeleteThis = canDelete && state === 'EMPTY' && !sample.shipped_box_count;
 
+  // Samples have no barcode/label of their own — `sample_barcode` is an
+  // admin-portal identifier only. Every box or carton in a sample already
+  // has its own physical label from when it was created, so "printing a
+  // sample label" means reprinting each item's OWN original label (its own
+  // barcode), never a new sample-specific one — otherwise a box that
+  // already has a label on it would end up with two different codes floating
+  // around for the same physical item.
+  const handlePrintLabels = async () => {
+    if (items.length === 0) {
+      toast.error('No boxes or cartons in this sample to print');
+      return;
+    }
+    setIsPrintingLabels(true);
+    try {
+      if (looseBoxes.length > 0) {
+        const boxes = await Promise.all(
+          looseBoxes
+            .filter((item) => item.child_box_id)
+            .map((item) => childBoxService.getById(item.child_box_id as string))
+        );
+        if (boxes.length > 0) printChildBoxLabels(boxes);
+      }
+      for (const cartonItem of cartonItems) {
+        if (!cartonItem.master_carton_id) continue;
+        const [carton, cartonAssortment] = await Promise.all([
+          masterCartonService.getById(cartonItem.master_carton_id),
+          masterCartonService.getAssortment(cartonItem.master_carton_id),
+        ]);
+        printMasterCartonLabel(carton, cartonAssortment);
+      }
+    } catch {
+      toast.error('Failed to load label data for this sample');
+    } finally {
+      setIsPrintingLabels(false);
+    }
+  };
+
   return (
     <div>
       <PageHeader
         title={`Sample: ${sample.sample_barcode}`}
         action={
           <div className="flex items-center gap-2 flex-wrap">
-            <Button variant="secondary" size="sm" onClick={() => printSampleLabel(sample)} leftIcon={<Printer className="h-4 w-4" />}>
-              Print Label
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handlePrintLabels}
+              disabled={isPrintingLabels || items.length === 0}
+              leftIcon={<Printer className="h-4 w-4" />}
+            >
+              {isPrintingLabels ? 'Printing...' : 'Print Box Label(s)'}
             </Button>
             <div className="relative">
               <Button variant="ghost" size="sm" onClick={() => setOverflowOpen(!overflowOpen)}>

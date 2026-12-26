@@ -19,6 +19,7 @@ import type { MasterCarton, ChildBoxWithProduct, SampleRecord, SampleItem, Foot,
 import toast from 'react-hot-toast';
 import { ROUTES } from '@/constants';
 import { useRouter } from 'next/navigation';
+import { AxiosError } from 'axios';
 import { formatCurrency } from '@/lib/utils';
 import { useCan } from '@/hooks/useCan';
 
@@ -123,7 +124,10 @@ export default function DispatchPage() {
       try {
         const carton = await masterCartonService.getByBarcode(trimmed);
         if (carton.status === 'DISPATCHED') {
-          toast.error('This carton has already been dispatched');
+          const when = carton.dispatched_at
+            ? ` on ${new Date(carton.dispatched_at).toLocaleString('en-IN')}`
+            : '';
+          toast.error(`Carton ${carton.carton_barcode} was already dispatched${when}`);
           return;
         }
         if (carton.status === 'CREATED') {
@@ -132,8 +136,15 @@ export default function DispatchPage() {
         }
         setScannedCartons((prev) => [...prev, carton]);
         toast.success(`Added carton: ${carton.carton_barcode}`);
-      } catch {
-        toast.error('Master carton not found');
+      } catch (error) {
+        // Only a real 404 means "not found" — don't mask auth/network/server errors.
+        if (error instanceof AxiosError && error.response?.status === 404) {
+          toast.error('Master carton not found');
+        } else if (error instanceof AxiosError && error.response?.data?.message) {
+          toast.error(error.response.data.message);
+        } else {
+          toast.error('Could not look up carton. Check your connection and try again.');
+        }
       }
     },
     [scannedCartons]

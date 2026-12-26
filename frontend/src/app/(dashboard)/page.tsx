@@ -86,7 +86,6 @@ export default function DashboardPage() {
       color: 'text-binny-navy',
       accent: '#2D2A6E',
       breakdown: [
-        { label: 'Generated', value: stats?.generatedBoxes ?? 0, color: 'text-gray-600' },
         { label: 'Free', value: stats?.freeChildBoxes ?? 0, color: 'text-brand-success' },
         { label: 'Packed', value: stats?.packedChildBoxes ?? 0, color: 'text-blue-600' },
         { label: 'Dispatched', value: stats?.dispatchedChildBoxes ?? 0, color: 'text-gray-500' },

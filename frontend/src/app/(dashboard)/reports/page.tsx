@@ -237,6 +237,7 @@ export default function ReportsPage() {
     switch (activeTab) {
       case 'stock':
         return (
+          <div className="flex gap-2">
           <Button
             variant="secondary"
             leftIcon={<Download className="h-4 w-4" />}
@@ -244,6 +245,14 @@ export default function ReportsPage() {
           >
             Export CSV
           </Button>
+          <Button
+            variant="secondary"
+            leftIcon={<Download className="h-4 w-4" />}
+            onClick={() => handleExport('/reports/section-inventory/export', `section-wise-inventory-${today}.csv`)}
+          >
+            Section-wise CSV
+          </Button>
+          </div>
         );
       case 'cartons':
         return (

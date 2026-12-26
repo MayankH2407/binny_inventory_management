@@ -37,6 +37,81 @@ export async function exportInventorySummaryCSV(): Promise<string> {
   return toCSV(headers, rows);
 }
 
+/**
+ * Section-wise warehouse inventory (client MOM 17-Nov): Section × Article rows
+ * plus a TOTAL row per section. Uses the SAME warehouse definition as the
+ * inventory screen (inventory.service.ts getInventoryBreakdown):
+ *   - PACKED boxes inside a non-DISPATCHED carton that is not allocated intact
+ *     to a sample / e-commerce record, plus
+ *   - FREE ("Loose") boxes with no active carton mapping.
+ * GENERATED, SAMPLE, ECOMMERCE, PARTIAL, MISSING and DISPATCHED are excluded.
+ */
+export async function exportSectionInventoryCSV(): Promise<string> {
+  const result = await query(`
+    WITH stock AS (
+      SELECT
+        COALESCE(NULLIF(TRIM(p.section), ''), 'Uncategorized') AS section,
+        p.article_name,
+        cb.quantity,
+        (cb.status = 'FREE') AS is_loose,
+        ccm.master_carton_id
+      FROM child_boxes cb
+      JOIN products p ON p.id = cb.product_id
+      LEFT JOIN carton_child_mapping ccm ON ccm.child_box_id = cb.id AND ccm.is_active = true
+      WHERE p.is_active = true
+        AND (
+          (cb.status = 'PACKED'
+            AND EXISTS (
+              SELECT 1 FROM master_cartons mc
+              WHERE mc.id = ccm.master_carton_id
+                AND mc.status <> 'DISPATCHED'
+                AND NOT EXISTS (SELECT 1 FROM sample_carton_mapping scm WHERE scm.master_carton_id = mc.id AND scm.is_active = true AND scm.dispatch_record_id IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM ecommerce_carton_mapping ecm WHERE ecm.master_carton_id = mc.id AND ecm.is_active = true AND ecm.dispatch_record_id IS NULL)
+            ))
+          OR (cb.status = 'FREE' AND ccm.master_carton_id IS NULL)
+        )
+    )
+    SELECT section, article_name,
+      COUNT(DISTINCT master_carton_id)::int                      AS cartons,
+      COUNT(*) FILTER (WHERE NOT is_loose)::int                  AS boxes_in_cartons,
+      COUNT(*) FILTER (WHERE is_loose)::int                      AS loose_boxes,
+      COUNT(*)::int                                              AS total_boxes,
+      COALESCE(SUM(quantity), 0)::int                            AS total_pairs
+    FROM stock
+    GROUP BY section, article_name
+    ORDER BY section, article_name
+  `);
+
+  const headers = ['Section', 'Article', 'Master Cartons', 'Boxes in Cartons', 'Loose Boxes', 'Total Boxes', 'Total Pairs'];
+  const rows: string[][] = [];
+  const bySection = new Map<string, typeof result.rows>();
+  for (const r of result.rows) {
+    if (!bySection.has(r.section)) bySection.set(r.section, []);
+    bySection.get(r.section)!.push(r);
+  }
+  for (const [section, items] of bySection) {
+    for (const r of items) {
+      rows.push([section, r.article_name, String(r.cartons), String(r.boxes_in_cartons), String(r.loose_boxes), String(r.total_boxes), String(r.total_pairs)]);
+    }
+    // Cartons can span articles, so the section's carton count is looked up
+    // separately rather than summed from the article rows.
+    const sum = (k: string) => items.reduce((a: number, r: Record<string, number>) => a + r[k], 0);
+    const cartonResult = await query(`
+      SELECT COUNT(DISTINCT ccm.master_carton_id)::int AS n
+      FROM child_boxes cb
+      JOIN products p ON p.id = cb.product_id
+      JOIN carton_child_mapping ccm ON ccm.child_box_id = cb.id AND ccm.is_active = true
+      JOIN master_cartons mc ON mc.id = ccm.master_carton_id AND mc.status <> 'DISPATCHED'
+      WHERE cb.status = 'PACKED' AND p.is_active = true
+        AND COALESCE(NULLIF(TRIM(p.section), ''), 'Uncategorized') = $1
+        AND NOT EXISTS (SELECT 1 FROM sample_carton_mapping scm WHERE scm.master_carton_id = mc.id AND scm.is_active = true AND scm.dispatch_record_id IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM ecommerce_carton_mapping ecm WHERE ecm.master_carton_id = mc.id AND ecm.is_active = true AND ecm.dispatch_record_id IS NULL)
+    `, [section]);
+    rows.push([section, 'TOTAL', String(cartonResult.rows[0].n), String(sum('boxes_in_cartons')), String(sum('loose_boxes')), String(sum('total_boxes')), String(sum('total_pairs'))]);
+  }
+  return toCSV(headers, rows);
+}
+
 export interface PartyWiseDispatchRow {
   party_name: string;
   product_name: string;

@@ -101,7 +101,9 @@ export async function getDashboard(): Promise<InventoryDashboard> {
   const mc = cartonCounts.rows[0];
 
   return {
-    totalChildBoxes: parseInt(cb.total, 10),
+    // GENERATED boxes (label printed, not yet scanned into stock) are not
+    // inventory — excluded from the total, reported separately below.
+    totalChildBoxes: parseInt(cb.total, 10) - parseInt(cb.generated, 10),
     generatedBoxes: parseInt(cb.generated, 10),
     freeChildBoxes: parseInt(cb.free, 10),
     packedChildBoxes: parseInt(cb.packed, 10),
